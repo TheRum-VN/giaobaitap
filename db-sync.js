@@ -499,7 +499,11 @@ const SheetSync = {
     const res = await fetch(url.toString(), { method: 'GET', redirect: 'follow' });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
-    if (!data.ok) throw new Error(data.error || 'Google Sheet trả về lỗi');
+    if (!data.ok) {
+      const err = new Error(data.error || 'Google Sheet trả về lỗi');
+      err.isApiError = true;
+      throw err;
+    }
     return data;
   },
 
@@ -578,7 +582,9 @@ const SheetSync = {
           LocalDB.getAll('assignments'),
           LocalDB.getAll('submissions')
         ]);
-        dataToPush.teachers = tch;
+        dataToPush.teachers = options.isAdmin
+          ? tch
+          : tch.filter((x) => (x.id || x.uid) === teacherId);
         dataToPush.classes = cls.filter((x) => x.teacherId === teacherId);
         dataToPush.students = stu.filter((x) => x.teacherId === teacherId);
         dataToPush.assignments = asg.filter((x) => x.teacherId === teacherId);
@@ -607,6 +613,7 @@ const SheetSync = {
 
         const remote = pullRes.data || {};
         const pendingDeletes = new Set(queue.filter((q) => q.op === 'delete').map((q) => `${q.storeName}:${q.targetId}`));
+        const pendingUpserts = new Set(queue.filter((q) => q.op === 'upsert').map((q) => `${q.storeName}:${q.targetId}`));
         const storePairs = [
           ['teachers', remote.teachers || []],
           ['classes', remote.classes || []],
@@ -619,8 +626,10 @@ const SheetSync = {
           const localList = await LocalDB.getAll(store);
           const localMap = new Map(localList.map((item) => [item.id, item]));
           const toSave = [];
+          const remoteIds = new Set();
           for (const item of remoteList) {
             if (!item || !item.id || pendingDeletes.has(`${store}:${item.id}`)) continue;
+            remoteIds.add(item.id);
             const localItem = localMap.get(item.id);
             const rTime = Number(item.updatedAt || item.submittedAt || item.createdAt || 0);
             const lTime = localItem ? Number(localItem.updatedAt || localItem.submittedAt || localItem.createdAt || 0) : -1;
@@ -631,6 +640,25 @@ const SheetSync = {
           if (toSave.length > 0) {
             await LocalDB.putMany(store, toSave);
             pulledCount += toSave.length;
+          }
+          // Nếu tài khoản GV đã bị Quản trị viên xóa trên Sheet GIAOVIEN thì xóa khỏi cache cục bộ
+          if (store === 'teachers' && remoteList.length > 0) {
+            const removedIds = new Set();
+            for (const localItem of localList) {
+              if (!remoteIds.has(localItem.id) && !pendingUpserts.has(`teachers:${localItem.id}`)) {
+                await LocalDB.delete('teachers', localItem.id);
+                removedIds.add(localItem.id);
+              }
+            }
+            if (removedIds.size > 0) {
+              try {
+                const cached = JSON.parse(localStorage.getItem('edukids_accounts') || '[]');
+                localStorage.setItem(
+                  'edukids_accounts',
+                  JSON.stringify(cached.filter((a) => !removedIds.has(a.uid || a.id)))
+                );
+              } catch (_) {}
+            }
           }
         }
       }

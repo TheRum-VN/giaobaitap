@@ -36,6 +36,10 @@ const app = {
     SheetSync.onDataUpdated = async () => {
       if (this.user && !this.isStudentMode) {
         await this.loadTeacherData();
+        if (!this.user) return;
+        this.updateUserHeaderInfo();
+        this.renderSidebar();
+        this.updateSyncIndicator(SheetSync.getApiUrl() ? SheetSync.status : 'offline');
         this.renderCurrentTab();
       }
     };
@@ -64,16 +68,20 @@ const app = {
     // Kiểm tra phiên giáo viên đã đăng nhập
     const savedUid = localStorage.getItem('edukids_session_uid');
     if (savedUid) {
-      const found = this.getAccounts().find((a) => a.uid === savedUid);
-      if (found) {
+      const found = this.getAccounts().find((a) => (a.uid || a.id) === savedUid);
+      if (found && found.status !== 'Đã khóa') {
         this.user = found;
         await this.loadTeacherData();
+        if (!this.user) return;
         this.showTeacherShell();
         SheetSync.startAutoSync(() => this.user?.uid);
         if (SheetSync.getApiUrl() && navigator.onLine) {
           SheetSync.syncNow(this.user.uid, { silent: true });
         }
         return;
+      }
+      if (found && found.status === 'Đã khóa') {
+        localStorage.removeItem('edukids_session_uid');
       }
     }
 
@@ -83,6 +91,30 @@ const app = {
   // =========================================================================
   // AUTH & DEMO DATA
   // =========================================================================
+  isAdmin(user = this.user) {
+    return (user?.role || '').trim().toLowerCase() === 'quản trị viên';
+  },
+
+  requireAdmin(actionDesc = 'thực hiện thao tác này') {
+    if (this.isAdmin()) return true;
+    this.showToast(`Chỉ Quản trị viên mới có quyền ${actionDesc}.`, 'error');
+    return false;
+  },
+
+  updateUserHeaderInfo() {
+    if (!this.user) return;
+    const nameEl = document.getElementById('sidebar-teacher-name');
+    const emailEl = document.getElementById('sidebar-teacher-email');
+    const roleEl = document.getElementById('sidebar-teacher-role');
+    const mobileEl = document.getElementById('mobile-teacher-name');
+    const avatarEl = document.getElementById('sidebar-avatar');
+    if (nameEl) nameEl.textContent = this.user.name;
+    if (emailEl) emailEl.textContent = this.user.email;
+    if (roleEl) roleEl.textContent = this.user.role || 'Giáo viên';
+    if (mobileEl) mobileEl.textContent = this.user.name;
+    if (avatarEl) avatarEl.textContent = (this.user.name || 'GV').trim().slice(0, 2).toUpperCase();
+  },
+
   getAccounts() {
     try { return JSON.parse(localStorage.getItem('edukids_accounts') || '[]'); }
     catch { return []; }
@@ -165,20 +197,31 @@ const app = {
     const email = document.getElementById('login-email').value.trim().toLowerCase();
     const password = document.getElementById('login-password').value;
     const pwdHash = btoa(password);
-    let found = this.getAccounts().find(
-      (a) => a.email.toLowerCase() === email && (a.password === pwdHash || a.passwordHash === pwdHash)
+    const localFound = this.getAccounts().find(
+      (a) => (a.email || '').toLowerCase() === email && (a.password === pwdHash || a.passwordHash === pwdHash)
     );
+    let found = localFound;
 
-    // Nếu chưa có cục bộ nhưng đã kết nối Google Sheet, kiểm tra trực tiếp trên Sheet GIAOVIEN
-    if (!found && SheetSync.getApiUrl()) {
-      this.showLoader('Đang kiểm tra tài khoản trên Google Sheet GIAOVIEN...');
-      try {
-        found = await SheetSync.loginTeacherOnline(email, pwdHash);
-      } catch (err) {
+    // Nếu đã kết nối Google Sheet và đang online, kiểm tra bản ghi mới nhất trên Sheet GIAOVIEN
+    if (SheetSync.getApiUrl() && navigator.onLine) {
+      const queue = await LocalDB.getAll('sync_queue');
+      const hasPendingLocal = queue.some(
+        (q) => q.storeName === 'teachers' && q.op === 'upsert' && (q.payload?.email || '').toLowerCase() === email
+      );
+      if (!hasPendingLocal) {
+        this.showLoader('Đang kiểm tra tài khoản trên Google Sheet GIAOVIEN...');
+        try {
+          found = await SheetSync.loginTeacherOnline(email, pwdHash);
+        } catch (err) {
+          this.hideLoader();
+          if (err.isApiError) {
+            return this.showToast(err.message, 'error');
+          }
+          // Lỗi mạng tạm thời -> fallback dùng tài khoản cục bộ nếu có
+          found = localFound;
+        }
         this.hideLoader();
-        return this.showToast(err.message, 'error');
       }
-      this.hideLoader();
     }
 
     if (!found) {
@@ -191,6 +234,7 @@ const app = {
     this.user = await this.syncLocalTeacherRecord(found);
     localStorage.setItem('edukids_session_uid', this.user.uid);
     await this.loadTeacherData();
+    if (!this.user) return;
     this.showTeacherShell();
     SheetSync.startAutoSync(() => this.user?.uid);
     if (SheetSync.getApiUrl()) SheetSync.syncNow(this.user.uid, { silent: true });
@@ -230,12 +274,14 @@ const app = {
     this.showToast('Tạo tài khoản giáo viên thành công (đã lưu vào bảng GIAOVIEN)!', 'success');
   },
 
-  handleLogout() {
+  handleLogout(showNotice = true) {
     SheetSync.stopAutoSync();
     localStorage.removeItem('edukids_session_uid');
     this.user = null;
+    this.teachers = [];
+    this.currentTab = 'dashboard';
     this.showAuthView();
-    this.showToast('Đã đăng xuất an toàn.', 'info');
+    if (showNotice) this.showToast('Đã đăng xuất an toàn.', 'info');
   },
 
   async seedSampleData(showNotice = true) {
@@ -349,7 +395,23 @@ const app = {
     });
     const mergedTeachers = Array.from(accMap.values()).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
     this.saveAccounts(mergedTeachers);
-    this.teachers = mergedTeachers;
+
+    const currentRecord = mergedTeachers.find((t) => (t.id || t.uid) === uid);
+    if (!currentRecord) {
+      this.handleLogout(false);
+      this.showToast('Tài khoản của bạn đã bị quản trị viên xóa khỏi hệ thống.', 'error');
+      return;
+    }
+    if (currentRecord.status === 'Đã khóa') {
+      this.handleLogout(false);
+      this.showToast('Tài khoản giáo viên này hiện đang bị khóa.', 'error');
+      return;
+    }
+    this.user = currentRecord;
+    this.teachers = this.isAdmin() ? mergedTeachers : [];
+    if (this.currentTab === 'sync' && !this.isAdmin()) {
+      this.currentTab = 'dashboard';
+    }
 
     this.classes = classes.filter((x) => x.teacherId === uid).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
     this.students = students.filter((x) => x.teacherId === uid).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
@@ -369,14 +431,14 @@ const app = {
 
   showTeacherShell() {
     this.isStudentMode = false;
+    if (this.currentTab === 'sync' && !this.isAdmin()) {
+      this.currentTab = 'dashboard';
+    }
     document.getElementById('view-auth').classList.add('hidden');
     document.getElementById('view-student-shell').classList.add('hidden');
     document.getElementById('view-teacher-shell').classList.remove('hidden');
 
-    document.getElementById('sidebar-teacher-name').textContent = this.user.name;
-    document.getElementById('sidebar-teacher-email').textContent = this.user.email;
-    document.getElementById('mobile-teacher-name').textContent = this.user.name;
-    document.getElementById('sidebar-avatar').textContent = this.user.name.trim().slice(0, 2).toUpperCase();
+    this.updateUserHeaderInfo();
 
     this.updateSyncIndicator(SheetSync.getApiUrl() ? SheetSync.status : 'offline');
     this.renderSidebar();
@@ -399,7 +461,8 @@ const app = {
   },
 
   renderSidebar() {
-    document.getElementById('sidebar-nav').innerHTML = TEACHER_NAV.map((item) => {
+    const visibleNav = TEACHER_NAV.filter((item) => !item.adminOnly || this.isAdmin());
+    document.getElementById('sidebar-nav').innerHTML = visibleNav.map((item) => {
       const active = this.currentTab === item.id;
       return `
         <button onclick="app.navigate('${item.id}')" class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-bold transition cursor-pointer ${
@@ -418,6 +481,13 @@ const app = {
   },
 
   navigate(tabId) {
+    if (tabId === 'sync' && !this.isAdmin()) {
+      this.showToast('Chỉ Quản trị viên mới có quyền truy cập Database Google Sheet.', 'error');
+      if (this.currentTab === 'sync') this.currentTab = 'dashboard';
+      this.renderSidebar();
+      this.renderCurrentTab();
+      return;
+    }
     this.currentTab = tabId;
     this.renderSidebar();
     this.renderCurrentTab();
@@ -433,6 +503,10 @@ const app = {
 
   renderCurrentTab() {
     if (this.isStudentMode || !this.user) return;
+    if (this.currentTab === 'sync' && !this.isAdmin()) {
+      this.currentTab = 'dashboard';
+      this.renderSidebar();
+    }
     this.destroyCharts();
     const el = document.getElementById('teacher-content');
     switch (this.currentTab) {
@@ -447,13 +521,21 @@ const app = {
     lucide.createIcons();
   },
 
+  handleSyncPillClick() {
+    if (!this.isAdmin()) return;
+    this.navigate('sync');
+  },
+
   updateSyncIndicator(status) {
     const pill = document.getElementById('sync-status-pill');
     if (!pill) return;
+    const isAdmin = this.isAdmin();
+    pill.disabled = !isAdmin;
+    const cursorCls = isAdmin ? 'cursor-pointer hover:opacity-90' : 'cursor-default';
     const hasUrl = !!SheetSync.getApiUrl();
     if (!hasUrl) {
-      pill.className = 'px-3 py-1.5 rounded-full text-xs font-bold bg-slate-100 text-slate-600 flex items-center gap-1.5 cursor-pointer hover:bg-slate-200';
-      pill.innerHTML = `<span class="w-2 h-2 rounded-full bg-slate-400"></span> Lưu cục bộ (Chưa nối Sheet)`;
+      pill.className = `px-3 py-1.5 rounded-full text-xs font-bold bg-slate-100 text-slate-600 flex items-center gap-1.5 ${cursorCls}`;
+      pill.innerHTML = `<span class="w-2 h-2 rounded-full bg-slate-400"></span> ${isAdmin ? 'Lưu cục bộ (Chưa nối Sheet)' : 'Lưu cục bộ'}`;
       return;
     }
     const map = {
@@ -464,7 +546,7 @@ const app = {
       offline: { cls: 'bg-slate-100 text-slate-600', dot: 'bg-slate-400', text: 'Đang ngoại tuyến' }
     };
     const cfg = map[status] || map.synced;
-    pill.className = `px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-2 cursor-pointer transition ${cfg.cls}`;
+    pill.className = `px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-2 transition ${cursorCls} ${cfg.cls}`;
     pill.innerHTML = `<span class="w-2 h-2 rounded-full ${cfg.dot}"></span> ${cfg.text}`;
   },
 
@@ -1699,6 +1781,7 @@ const app = {
   // GOOGLE SHEET SYNC & SETTINGS ACTIONS
   // =========================================================================
   saveSyncPreferences() {
+    if (!this.requireAdmin('thay đổi cài đặt đồng bộ')) return;
     const auto = document.getElementById('sync-auto-toggle').checked;
     const sec = Number(document.getElementById('sync-interval-select').value) || 30;
     SheetSync.setAutoSync(auto);
@@ -1708,6 +1791,7 @@ const app = {
   },
 
   async testAndSaveSheetUrl() {
+    if (!this.requireAdmin('cấu hình Database Google Sheet')) return;
     const url = document.getElementById('sync-api-url').value.trim();
     if (!url) return this.showToast('Vui lòng dán URL Google Apps Script Web App!', 'error');
     this.showLoader('Đang kết nối & khởi tạo 5 bảng (GIAOVIEN, LopHoc, HocSinh, BaiTap, BaiNop)...', 40);
@@ -1715,7 +1799,7 @@ const app = {
       const res = await SheetSync.testAndInit(url);
       SheetSync.setApiUrl(url);
       this.showLoader('Đang đồng bộ dữ liệu hai chiều với Google Sheet...', 75);
-      await SheetSync.syncNow(this.user.uid, { pushFull: true });
+      await SheetSync.syncNow(this.user.uid, { pushFull: true, isAdmin: this.isAdmin() });
       this.hideLoader();
       this.renderCurrentTab();
       this.showToast(`Kết nối thành công tới "${res.spreadsheetName}"!`, 'success');
@@ -1726,9 +1810,14 @@ const app = {
   },
 
   async manualPushAllToSheet() {
-    if (!SheetSync.getApiUrl()) return this.showToast('Chưa nhập URL Google Sheet!', 'error');
+    if (!SheetSync.getApiUrl()) {
+      return this.showToast(
+        this.isAdmin() ? 'Chưa nhập URL Google Sheet!' : 'Hệ thống chưa kết nối Google Sheet. Vui lòng liên hệ Quản trị viên.',
+        'error'
+      );
+    }
     this.showLoader('Đang đồng bộ toàn bộ dữ liệu với Google Sheet...', 50);
-    const res = await SheetSync.syncNow(this.user.uid, { pushFull: true });
+    const res = await SheetSync.syncNow(this.user.uid, { pushFull: true, isAdmin: this.isAdmin() });
     this.hideLoader();
     this.renderCurrentTab();
     if (res.ok) this.showToast('Đã đồng bộ hoàn tất với Google Sheet!', 'success');
@@ -1736,6 +1825,7 @@ const app = {
   },
 
   clearSheetUrl() {
+    if (!this.requireAdmin('ngắt kết nối Database Google Sheet')) return;
     SheetSync.setApiUrl('');
     this.updateSyncIndicator('offline');
     this.renderCurrentTab();
@@ -1743,11 +1833,13 @@ const app = {
   },
 
   copyCodeGs() {
+    if (!this.requireAdmin('truy cập mã nguồn Database Google Sheet')) return;
     this.copyRawText(GOOGLE_APPS_SCRIPT_TEMPLATE);
     this.showToast('Đã sao chép toàn bộ mã Code.gs!', 'success');
   },
 
   downloadCodeGs() {
+    if (!this.requireAdmin('tải mã nguồn Database Google Sheet')) return;
     const blob = new Blob([GOOGLE_APPS_SCRIPT_TEMPLATE], { type: 'text/plain;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -1771,13 +1863,13 @@ const app = {
     };
     this.user = await this.syncLocalTeacherRecord(updated);
     await this.loadTeacherData();
-    document.getElementById('sidebar-teacher-name').textContent = name;
-    document.getElementById('mobile-teacher-name').textContent = name;
+    this.updateUserHeaderInfo();
     this.renderCurrentTab();
     this.showToast('Đã cập nhật hồ sơ giáo viên & đồng bộ sheet GIAOVIEN!', 'success');
   },
 
   openTeacherAccountModal(teacherId = null) {
+    if (!this.requireAdmin('quản lý tài khoản giáo viên')) return;
     const t = teacherId ? this.teachers.find((x) => (x.id || x.uid) === teacherId) : null;
     this.openModal(
       t ? 'Chỉnh sửa tài khoản giáo viên' : 'Thêm tài khoản giáo viên (Sheet GIAOVIEN)',
@@ -1821,6 +1913,7 @@ const app = {
   },
 
   async saveTeacherAccount(teacherId) {
+    if (!this.requireAdmin('quản lý tài khoản giáo viên')) return;
     const name = document.getElementById('m-tch-name').value.trim();
     const email = document.getElementById('m-tch-email').value.trim().toLowerCase();
     const pass = document.getElementById('m-tch-pass').value;
@@ -1859,20 +1952,25 @@ const app = {
     if (idx >= 0) accounts[idx] = record;
     else accounts.push(record);
     this.saveAccounts(accounts);
-    if (this.user && this.user.uid === id) {
+    const isSelf = this.user && this.user.uid === id;
+    if (isSelf) {
       this.user = record;
-      document.getElementById('sidebar-teacher-name').textContent = name;
-      document.getElementById('mobile-teacher-name').textContent = name;
     }
     await LocalDB.put('teachers', record);
     await SheetSync.queueMutation('teachers', 'upsert', record);
     await this.loadTeacherData();
     this.closeModal();
+    if (isSelf) {
+      this.updateUserHeaderInfo();
+      this.renderSidebar();
+      this.updateSyncIndicator(SheetSync.getApiUrl() ? SheetSync.status : 'offline');
+    }
     this.renderCurrentTab();
     this.showToast('Đã lưu tài khoản giáo viên vào bảng GIAOVIEN!', 'success');
   },
 
   async toggleTeacherStatus(teacherId) {
+    if (!this.requireAdmin('khóa hoặc mở khóa tài khoản giáo viên')) return;
     const t = this.teachers.find((x) => (x.id || x.uid) === teacherId);
     if (!t || teacherId === this.user.uid) return;
     const nextStatus = t.status === 'Đã khóa' ? 'Đang hoạt động' : 'Đã khóa';
@@ -1888,8 +1986,10 @@ const app = {
   },
 
   deleteTeacherAccount(teacherId) {
+    if (!this.requireAdmin('xóa tài khoản giáo viên')) return;
     if (teacherId === this.user.uid) return this.showToast('Không thể xóa tài khoản đang đăng nhập.', 'error');
     this.confirmAction('Xóa tài khoản giáo viên?', 'Xóa tài khoản này khỏi hệ thống và Sheet GIAOVIEN?', async () => {
+      if (!this.requireAdmin('xóa tài khoản giáo viên')) return;
       const accounts = this.getAccounts().filter((a) => (a.uid || a.id) !== teacherId);
       this.saveAccounts(accounts);
       await LocalDB.delete('teachers', teacherId);
@@ -1907,6 +2007,7 @@ const app = {
   },
 
   async exportBackupJSON() {
+    if (!this.requireAdmin('sao lưu toàn bộ cơ sở dữ liệu')) return;
     const now = Date.now();
     const backup = {
       exportedAt: now,
@@ -1929,6 +2030,10 @@ const app = {
   async importBackupJSON(event) {
     const file = event.target.files[0];
     if (!file) return;
+    if (!this.requireAdmin('khôi phục cơ sở dữ liệu')) {
+      event.target.value = '';
+      return;
+    }
     try {
       const data = JSON.parse(await file.text());
       const uid = this.user.uid;

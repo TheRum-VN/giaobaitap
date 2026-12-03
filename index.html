@@ -171,6 +171,7 @@
           <div class="min-w-0 flex-1">
             <p id="sidebar-teacher-name" class="text-xs font-bold text-slate-800 truncate">Giáo viên</p>
             <p id="sidebar-teacher-email" class="text-[11px] text-slate-500 truncate">email@example.com</p>
+            <p id="sidebar-teacher-role" class="text-[10px] font-bold text-indigo-600 truncate">Giáo viên</p>
           </div>
         </div>
         <button onclick="app.handleLogout()" class="w-full py-2 px-3 rounded-xl bg-white hover:bg-rose-50 text-rose-600 border border-slate-200 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer">
@@ -186,7 +187,7 @@
           <span class="hidden sm:inline">CSDL: IndexedDB + Google Sheet Auto-Sync</span>
         </div>
         <div class="flex items-center gap-2.5">
-          <button id="sync-status-pill" onclick="app.navigate('sync')" class="px-3 py-1.5 rounded-full text-xs font-bold bg-slate-100 text-slate-600 flex items-center gap-1.5 cursor-pointer">
+          <button id="sync-status-pill" onclick="app.handleSyncPillClick()" class="px-3 py-1.5 rounded-full text-xs font-bold bg-slate-100 text-slate-600 flex items-center gap-1.5 cursor-pointer">
             <span class="w-2 h-2 rounded-full bg-slate-400"></span> Lưu cục bộ
           </button>
           <button onclick="app.manualPushAllToSheet()" title="Đồng bộ ngay với Google Sheet" class="p-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-600 cursor-pointer">

@@ -17,7 +17,7 @@ const TEACHER_NAV = [
   { id: 'assignments', label: 'Bài tập & Link giao', icon: 'link' },
   { id: 'progress', label: 'Theo dõi tiến độ', icon: 'list-checks' },
   { id: 'reports', label: 'Báo cáo & Xuất Excel', icon: 'bar-chart-3' },
-  { id: 'sync', label: 'Database Google Sheet', icon: 'database' }
+  { id: 'sync', label: 'Database Google Sheet', icon: 'database', adminOnly: true }
 ];
 
 const TeacherViews = {
@@ -59,7 +59,9 @@ const TeacherViews = {
             <p class="text-sky-100 text-sm mt-1 max-w-2xl">
               ${hasSheet
                 ? `Đang kết nối Database Google Sheet (${app.esc(sheetMeta.name || 'Đã liên kết')}) — tự động đồng bộ kết quả làm bài của học sinh.`
-                : 'Dữ liệu đang lưu an toàn trên trình duyệt. Thầy/cô có thể kết nối Google Sheet để đồng bộ tự động giữa nhiều thiết bị.'}
+                : (app.isAdmin()
+                  ? 'Dữ liệu đang lưu an toàn trên trình duyệt. Thầy/cô có thể kết nối Google Sheet để đồng bộ tự động giữa nhiều thiết bị.'
+                  : 'Dữ liệu đang lưu an toàn trên trình duyệt. Liên hệ Quản trị viên để cấu hình đồng bộ Google Sheet.')}
             </p>
           </div>
           <div class="flex flex-wrap gap-2.5 shrink-0">
@@ -132,10 +134,11 @@ const TeacherViews = {
                   <div class="w-9 h-9 rounded-xl bg-indigo-100 text-indigo-600 flex items-center justify-center shrink-0"><i data-lucide="user-plus" class="w-4 h-4"></i></div>
                   <div><p class="font-bold text-slate-800 text-sm">Thêm lớp & Nhập Excel HS</p><p class="text-xs text-slate-500">Quản lý danh sách từng lớp</p></div>
                 </button>
+                ${app.isAdmin() ? `
                 <button onclick="app.navigate('sync')" class="w-full p-3 rounded-2xl bg-slate-50 hover:bg-emerald-50 border border-slate-200/70 flex items-center gap-3 text-left transition cursor-pointer">
                   <div class="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-600 flex items-center justify-center shrink-0"><i data-lucide="sheet" class="w-4 h-4"></i></div>
                   <div><p class="font-bold text-slate-800 text-sm">Kết nối Google Sheet</p><p class="text-xs text-slate-500">${hasSheet ? 'Đã kết nối • Bấm để đồng bộ' : 'Lưu CSDL & đồng bộ tự động'}</p></div>
-                </button>
+                </button>` : ''}
                 <button onclick="app.navigate('reports')" class="w-full p-3 rounded-2xl bg-slate-50 hover:bg-amber-50 border border-slate-200/70 flex items-center gap-3 text-left transition cursor-pointer">
                   <div class="w-9 h-9 rounded-xl bg-amber-100 text-amber-600 flex items-center justify-center shrink-0"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i></div>
                   <div><p class="font-bold text-slate-800 text-sm">Xuất báo cáo Excel (.xlsx)</p><p class="text-xs text-slate-500">Bảng điểm & phân tích từng câu</p></div>
@@ -1010,6 +1013,19 @@ const TeacherViews = {
   // 7. DATABASE GOOGLE SHEET, ĐỒNG BỘ TỰ ĐỘNG & CÀI ĐẶT
   // =========================================================================
   renderSyncSettings(app, el) {
+    if (!app.isAdmin()) {
+      el.innerHTML = `
+        <div class="fade-in max-w-xl mx-auto bg-white rounded-3xl border border-rose-200 p-8 text-center shadow-sm space-y-3">
+          <div class="w-12 h-12 mx-auto rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center">
+            <i data-lucide="shield-alert" class="w-6 h-6"></i>
+          </div>
+          <h2 class="text-xl font-extrabold text-slate-800">Không có quyền truy cập</h2>
+          <p class="text-sm text-slate-500">Chỉ <b>Quản trị viên</b> mới có quyền xem Database Google Sheet và quản lý hoặc xóa tài khoản giáo viên.</p>
+          <button onclick="app.navigate('dashboard')" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs cursor-pointer">← Quay lại Tổng quan</button>
+        </div>`;
+      return;
+    }
+
     const apiUrl = SheetSync.getApiUrl();
     const autoSync = SheetSync.isAutoSync();
     const intervalSec = SheetSync.getIntervalSec();
@@ -1066,6 +1082,7 @@ const TeacherViews = {
         </div>
 
         <!-- Quản lý tài khoản giáo viên (Sheet GIAOVIEN) -->
+        ${app.isAdmin() ? `
         <div class="bg-white rounded-3xl border border-violet-200/80 p-5 sm:p-6 shadow-sm space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -1092,10 +1109,13 @@ const TeacherViews = {
               </thead>
               <tbody class="divide-y divide-slate-100">
                 ${(app.teachers || []).length === 0 ? `<tr><td colspan="6" class="py-6 text-center text-slate-400">Chưa có tài khoản giáo viên nào.</td></tr>` :
-                  (app.teachers || []).map((t) => `
+                  (app.teachers || []).map((t) => {
+                    const tid = t.id || t.uid;
+                    const isSelf = tid === app.user.uid;
+                    return `
                     <tr class="hover:bg-slate-50">
                       <td class="py-2.5 px-3">
-                        <p class="font-bold text-slate-800">${app.esc(t.name)} ${t.id === app.user.uid ? '<span class="ml-1 px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 text-[10px]">Đang dùng</span>' : ''}</p>
+                        <p class="font-bold text-slate-800">${app.esc(t.name)} ${isSelf ? '<span class="ml-1 px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 text-[10px]">Đang dùng</span>' : ''}</p>
                         <p class="text-[11px] text-slate-400">${app.esc(t.role || 'Giáo viên')}</p>
                       </td>
                       <td class="py-2.5 px-3 font-mono text-xs text-slate-600">${app.esc(t.email)}</td>
@@ -1105,17 +1125,18 @@ const TeacherViews = {
                       </td>
                       <td class="py-2.5 px-3 text-right text-xs text-slate-500">${t.lastLoginAt ? TimeVN.format(t.lastLoginAt) : '-'}</td>
                       <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-2">
-                        <button onclick="app.openTeacherAccountModal('${t.id}')" class="text-indigo-600 font-bold text-xs hover:underline cursor-pointer">Sửa</button>
-                        ${t.id !== app.user.uid ? `
-                          <button onclick="app.toggleTeacherStatus('${t.id}')" class="text-amber-600 font-bold text-xs hover:underline cursor-pointer">${t.status === 'Đã khóa' ? 'Mở khóa' : 'Khóa'}</button>
-                          <button onclick="app.deleteTeacherAccount('${t.id}')" class="text-rose-500 font-bold text-xs hover:underline cursor-pointer">Xóa</button>
+                        <button onclick="app.openTeacherAccountModal('${app.esc(tid)}')" class="text-indigo-600 font-bold text-xs hover:underline cursor-pointer">Sửa</button>
+                        ${!isSelf ? `
+                          <button onclick="app.toggleTeacherStatus('${app.esc(tid)}')" class="text-amber-600 font-bold text-xs hover:underline cursor-pointer">${t.status === 'Đã khóa' ? 'Mở khóa' : 'Khóa'}</button>
+                          <button onclick="app.deleteTeacherAccount('${app.esc(tid)}')" class="text-rose-500 font-bold text-xs hover:underline cursor-pointer">Xóa</button>
                         ` : ''}
                       </td>
-                    </tr>`).join('')}
+                    </tr>`;
+                  }).join('')}
               </tbody>
             </table>
           </div>
-        </div>
+        </div>` : ''}
 
         <!-- Hướng dẫn tạo Google Sheet Database trong 2 phút -->
         <div class="bg-gradient-to-br from-sky-50 to-indigo-50 rounded-3xl border border-sky-200 p-5 sm:p-6 space-y-4">
