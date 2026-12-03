@@ -980,69 +980,287 @@ const SmartHomeworkHelper = {
     return await file.text();
   },
 
+  _xmlEscape(str) {
+    return String(str || '')
+      .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&apos;');
+  },
+
+  _crc32(bytes) {
+    if (!this._crcTable) {
+      const tbl = new Uint32Array(256);
+      for (let n = 0; n < 256; n++) {
+        let c = n;
+        for (let k = 0; k < 8; k++) {
+          c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+        }
+        tbl[n] = c >>> 0;
+      }
+      this._crcTable = tbl;
+    }
+    let crc = 0xffffffff;
+    for (let i = 0; i < bytes.length; i++) {
+      crc = this._crcTable[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+    }
+    return (crc ^ 0xffffffff) >>> 0;
+  },
+
+  _buildStoreZipBlob(entries, mimeType) {
+    const encoder = new TextEncoder();
+    const localParts = [];
+    const centralParts = [];
+    let offset = 0;
+
+    for (const entry of entries) {
+      const nameBytes = encoder.encode(entry.name);
+      const dataBytes = typeof entry.content === 'string' ? encoder.encode(entry.content) : entry.content;
+      const crc = this._crc32(dataBytes);
+
+      const lh = new ArrayBuffer(30);
+      const lv = new DataView(lh);
+      lv.setUint32(0, 0x04034b50, true);
+      lv.setUint16(4, 20, true);
+      lv.setUint16(6, 0x0800, true); // UTF-8
+      lv.setUint16(8, 0, true); // STORE
+      lv.setUint16(10, 0, true);
+      lv.setUint16(12, 0, true);
+      lv.setUint32(14, crc, true);
+      lv.setUint32(18, dataBytes.length, true);
+      lv.setUint32(22, dataBytes.length, true);
+      lv.setUint16(26, nameBytes.length, true);
+      lv.setUint16(28, 0, true);
+
+      localParts.push(new Uint8Array(lh), nameBytes, dataBytes);
+
+      const ch = new ArrayBuffer(46);
+      const cv = new DataView(ch);
+      cv.setUint32(0, 0x02014b50, true);
+      cv.setUint16(4, 20, true);
+      cv.setUint16(6, 20, true);
+      cv.setUint16(8, 0x0800, true);
+      cv.setUint16(10, 0, true);
+      cv.setUint16(12, 0, true);
+      cv.setUint16(14, 0, true);
+      cv.setUint32(16, crc, true);
+      cv.setUint32(20, dataBytes.length, true);
+      cv.setUint32(24, dataBytes.length, true);
+      cv.setUint16(28, nameBytes.length, true);
+      cv.setUint16(30, 0, true);
+      cv.setUint16(32, 0, true);
+      cv.setUint16(34, 0, true);
+      cv.setUint16(36, 0, true);
+      cv.setUint32(38, 0, true);
+      cv.setUint32(42, offset, true);
+
+      centralParts.push(new Uint8Array(ch), nameBytes);
+      offset += 30 + nameBytes.length + dataBytes.length;
+    }
+
+    const centralSize = centralParts.reduce((s, p) => s + p.length, 0);
+    const eocd = new ArrayBuffer(22);
+    const ev = new DataView(eocd);
+    ev.setUint32(0, 0x06054b50, true);
+    ev.setUint16(4, 0, true);
+    ev.setUint16(6, 0, true);
+    ev.setUint16(8, entries.length, true);
+    ev.setUint16(10, entries.length, true);
+    ev.setUint32(12, centralSize, true);
+    ev.setUint32(16, offset, true);
+    ev.setUint16(20, 0, true);
+
+    return new Blob([...localParts, ...centralParts, new Uint8Array(eocd)], { type: mimeType });
+  },
+
+  buildDocxBlob(paragraphs) {
+    const pXml = paragraphs.map((p) => {
+      const item = typeof p === 'string' ? { text: p, bold: false } : p;
+      const text = this._xmlEscape(item.text || '');
+      const rPr = item.bold ? '<w:rPr><w:b/><w:sz w:val="24"/></w:rPr>' : '<w:rPr><w:sz w:val="24"/></w:rPr>';
+      return `<w:p><w:pPr><w:spacing w:after="100"/></w:pPr><w:r>${rPr}<w:t xml:space="preserve">${text}</w:t></w:r></w:p>`;
+    }).join('');
+
+    const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>`;
+
+    const rels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>`;
+
+    const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    ${pXml}
+    <w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134"/></w:sectPr>
+  </w:body>
+</w:document>`;
+
+    return this._buildStoreZipBlob([
+      { name: '[Content_Types].xml', content: contentTypes },
+      { name: '_rels/.rels', content: rels },
+      { name: 'word/document.xml', content: documentXml }
+    ], 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+  },
+
+  downloadWordQuestionTemplate() {
+    const paragraphs = [
+      { text: 'MẪU FILE WORD CÂU HỎI BÀI TẬP - EDUKIDS TIỂU HỌC', bold: true },
+      { text: 'Hướng dẫn: Giữ đúng cấu trúc "Câu X:", các lựa chọn A. B. C. D., dòng "Đáp án:" và "Giải thích:" để hệ thống tự động nhận diện 100% khi tải lên.' },
+      { text: '' },
+      { text: 'Câu 1: (Trắc nghiệm) Kết quả của phép tính 25 + 15 là bao nhiêu?', bold: true },
+      { text: 'A. 30' },
+      { text: 'B. 40' },
+      { text: 'C. 35' },
+      { text: 'D. 45' },
+      { text: 'Đáp án: B' },
+      { text: 'Giải thích: Ta tính nhẩm 25 + 15 = 40.' },
+      { text: '' },
+      { text: 'Câu 2: (Đúng/Sai) Số 45 là số lớn hơn 50.', bold: true },
+      { text: 'Đáp án: Sai' },
+      { text: 'Giải thích: Vì 45 bé hơn 50 nên nhận định trên là Sai.' },
+      { text: '' },
+      { text: 'Câu 3: (Điền đáp án) Điền số thích hợp vào chỗ chấm: 6 × 7 = ...', bold: true },
+      { text: 'Đáp án: 42' },
+      { text: 'Giải thích: Theo bảng nhân 6, ta có 6 × 7 = 42.' }
+    ];
+    const blob = this.buildDocxBlob(paragraphs);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'Mau_Cau_Hoi_EduKids.docx';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  },
+
+  _cleanQuestionLine(line) {
+    return String(line || '')
+      .replace(/\*\*/g, '')
+      .replace(/__/g, '')
+      .replace(/^[\-\*•]+\s+/, '')
+      .trim();
+  },
+
+  _extractQuestionTypeHint(text) {
+    let cleaned = text;
+    let hint = '';
+    const tagMatch = cleaned.match(/^\s*[\(\[]\s*(Trắc nghiệm|Trac nghiem|MCQ|Đúng\s*\/\s*Sai|Dung\s*\/\s*Sai|Đúng\s+Sai|TF|Điền đáp án|Dien dap an|Điền khuyết|Điền từ|Tự luận ngắn|Fill)\s*[\)\]]\s*[:\-]?\s*/i);
+    if (tagMatch) {
+      const rawTag = tagMatch[1].toLowerCase();
+      if (/đúng|dung|tf/.test(rawTag)) hint = 'tf';
+      else if (/điền|dien|fill|tự luận/.test(rawTag)) hint = 'fill';
+      else hint = 'mcq';
+      cleaned = cleaned.slice(tagMatch[0].length).trim();
+    }
+    return { cleaned, hint };
+  },
+
+  _splitInlineOptions(line) {
+    // Tách dòng dạng "A. 10  B. 20  C. 30  D. 40" thành các dòng riêng
+    const hasMultiple = (line.match(/(?:^|\s)[A-D]\s*[.)]/g) || []).length >= 2;
+    if (!hasMultiple) return [line];
+    return line
+      .replace(/\s+([B-D]\s*[.)])/g, '\n$1')
+      .split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean);
+  },
+
   parseQuestionsFromText(rawText) {
-    // Tách các câu dạng: "Câu 1: ... A. ... B. ... C. ... D. ... Đáp án: A"
-    const lines = rawText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    // Tách các câu dạng Trắc nghiệm (A/B/C/D), Đúng/Sai, và Điền đáp án
+    const expandedLines = [];
+    for (const rawLine of String(rawText || '').split(/\r?\n/)) {
+      const cleaned = this._cleanQuestionLine(rawLine);
+      if (!cleaned) continue;
+      for (const part of this._splitInlineOptions(cleaned)) {
+        expandedLines.push(part);
+      }
+    }
+
     const parsed = [];
     let cur = null;
 
     const pushCur = () => {
-      if (cur && cur.text) {
-        if (cur.options.length >= 2) {
-          while (cur.options.length < 4) cur.options.push('Phương án khác');
-          parsed.push({
-            id: 'q-' + Date.now() + '-' + parsed.length,
-            type: 'mcq',
-            text: cur.text,
-            options: cur.options.slice(0, 4),
-            correctIndex: cur.correctIndex >= 0 ? cur.correctIndex : 0,
-            explanation: cur.explanation || '',
-            points: 1
-          });
-        } else if (cur.answerText) {
-          parsed.push({
-            id: 'q-' + Date.now() + '-' + parsed.length,
-            type: 'fill',
-            text: cur.text,
-            acceptedAnswers: cur.answerText,
-            explanation: cur.explanation || '',
-            points: 1
-          });
-        }
+      if (!cur || !cur.text) return;
+      const idx = parsed.length;
+      const ansLower = (cur.answerText || '').trim().toLowerCase();
+      const isTfAnswer = ['đúng', 'dung', 'đ', 'true', 'sai', 's', 'false'].includes(ansLower);
+
+      if (cur.options.filter(Boolean).length >= 2 && cur.typeHint !== 'tf') {
+        const opts = [0, 1, 2, 3].map((i) => cur.options[i] || `Phương án ${'ABCD'[i]}`);
+        parsed.push({
+          id: 'q-' + Date.now() + '-' + idx,
+          type: 'mcq',
+          text: cur.text,
+          options: opts,
+          correctIndex: cur.correctIndex >= 0 && cur.correctIndex < 4 ? cur.correctIndex : 0,
+          explanation: cur.explanation || '',
+          points: 1
+        });
+      } else if (cur.typeHint === 'tf' || isTfAnswer) {
+        const isTrue = /^(đúng|dung|đ|true)$/i.test(ansLower);
+        parsed.push({
+          id: 'q-' + Date.now() + '-' + idx,
+          type: 'tf',
+          text: cur.text,
+          correctBool: ansLower ? isTrue : true,
+          explanation: cur.explanation || '',
+          points: 1
+        });
+      } else if (cur.answerText) {
+        parsed.push({
+          id: 'q-' + Date.now() + '-' + idx,
+          type: 'fill',
+          text: cur.text,
+          acceptedAnswers: cur.answerText,
+          explanation: cur.explanation || '',
+          points: 1
+        });
       }
     };
 
-    for (const line of lines) {
-      const qMatch = line.match(/^(?:Câu|Bài)\s*\d+\s*[:.)\-]\s*(.+)/i);
+    for (const line of expandedLines) {
+      const qMatch = line.match(/^(?:Câu|Bài|Question)\s*\d+\s*[:.)\-]\s*(.+)/i);
       if (qMatch) {
         pushCur();
-        cur = { text: qMatch[1].trim(), options: [], correctIndex: 0, answerText: '', explanation: '' };
+        const { cleaned, hint } = this._extractQuestionTypeHint(qMatch[1].trim());
+        cur = { text: cleaned, typeHint: hint, options: [], correctIndex: 0, answerText: '', explanation: '' };
         continue;
       }
       if (!cur) continue;
+
       const optMatch = line.match(/^([A-D])\s*[.)]\s*(.+)/i);
       if (optMatch) {
         const idx = 'ABCD'.indexOf(optMatch[1].toUpperCase());
         cur.options[idx] = optMatch[2].trim();
         continue;
       }
-      const ansMatch = line.match(/^(?:Đáp án|ĐA|Answer)\s*[:\-]\s*(.+)/i);
+
+      const ansMatch = line.match(/^(?:Đáp án đúng|Đáp án|ĐA|Answer)\s*[:\-]\s*(.+)/i);
       if (ansMatch) {
         const val = ansMatch[1].trim();
-        const letter = val.match(/^([A-D])\b/i);
-        if (letter && cur.options.length > 0) {
+        const letter = val.match(/^([A-D])(?:\s*[.)]|\b)/i);
+        if (letter && cur.options.filter(Boolean).length >= 2) {
           cur.correctIndex = 'ABCD'.indexOf(letter[1].toUpperCase());
         } else {
           cur.answerText = val;
         }
         continue;
       }
-      const expMatch = line.match(/^(?:Giải thích|Gợi ý)\s*[:\-]\s*(.+)/i);
+
+      const expMatch = line.match(/^(?:Giải thích|Gợi ý|Hướng dẫn)\s*[:\-]\s*(.+)/i);
       if (expMatch) {
         cur.explanation = expMatch[1].trim();
         continue;
       }
-      if (cur.options.length === 0) {
+
+      if (cur.options.length === 0 && !cur.answerText && !cur.explanation) {
         cur.text += ' ' + line;
       }
     }
@@ -1050,11 +1268,79 @@ const SmartHomeworkHelper = {
     return parsed;
   },
 
-  async generateWithGeminiOrFallback(rawText, subject, grade, count = 6) {
+  _normalizeAiQuestions(arr) {
+    return (Array.isArray(arr) ? arr : []).map((q, i) => {
+      const type = ['mcq', 'tf', 'fill'].includes(q.type) ? q.type : 'mcq';
+      const base = {
+        id: 'q-' + Date.now() + '-' + i + '-' + Math.random().toString(36).slice(2, 5),
+        type,
+        text: String(q.text || '').trim(),
+        explanation: String(q.explanation || '').trim(),
+        points: 1
+      };
+      if (type === 'tf') {
+        base.correctBool = typeof q.correctBool === 'boolean'
+          ? q.correctBool
+          : !/^(sai|false|0)$/i.test(String(q.correctBool || 'true').trim());
+      } else if (type === 'fill') {
+        base.acceptedAnswers = String(q.acceptedAnswers || '').trim();
+      } else {
+        const opts = Array.isArray(q.options) ? q.options.map((o) => String(o || '').trim()).filter(Boolean) : [];
+        while (opts.length < 4) opts.push(`Phương án ${'ABCD'[opts.length]}`);
+        base.options = opts.slice(0, 4);
+        const ci = Number(q.correctIndex);
+        base.correctIndex = (Number.isInteger(ci) && ci >= 0 && ci < 4) ? ci : 0;
+      }
+      return base;
+    }).filter((q) => q.text);
+  },
+
+  _describeQuestionTypeRule(questionTypeMode) {
+    if (questionTypeMode === 'mcq') {
+      return 'TẤT CẢ các câu đều là Trắc nghiệm 4 lựa chọn (type: "mcq", 4 phương án A, B, C, D rõ ràng, chỉ 1 đáp án đúng).';
+    }
+    if (questionTypeMode === 'tf') {
+      return 'TẤT CẢ các câu đều là Đúng / Sai (type: "tf", mệnh đề rõ ràng để học sinh chọn Đúng hoặc Sai).';
+    }
+    if (questionTypeMode === 'fill') {
+      return 'TẤT CẢ các câu đều là Điền đáp án ngắn (type: "fill", chỗ chấm "..." rõ ràng, đáp án ngắn gọn 1 số hoặc 1-3 từ; nếu có nhiều cách viết đúng hợp lệ thì ngăn cách bằng dấu "|").';
+    }
+    return 'Kết hợp hài hòa cả 3 dạng: Trắc nghiệm 4 lựa chọn ("mcq", khoảng 60%), Đúng/Sai ("tf", khoảng 20%), và Điền đáp án ngắn ("fill", khoảng 20%).';
+  },
+
+  _describeDifficultyRule(difficultyLevel) {
+    if (difficultyLevel === 'basic') {
+      return 'Chủ yếu mức Nhận biết và Thông hiểu, bám sát nội dung cơ bản trong KHBD, phù hợp củng cố kiến thức.';
+    }
+    if (difficultyLevel === 'advanced') {
+      return 'Tăng cường mức Thông hiểu và Vận dụng thực tế (tình huống đời sống, bài toán/câu hỏi tư duy) theo định hướng phát triển năng lực.';
+    }
+    return 'Phân bổ cân bằng theo Thông tư 27 Tiểu học: ~40% Nhận biết, ~40% Thông hiểu, ~20% Vận dụng.';
+  },
+
+  async generateFromKHBDWithGemini({
+    khbdText,
+    subject = 'Toán',
+    grade = 3,
+    count = 8,
+    questionTypeMode = 'mix',
+    difficultyLevel = 'balanced',
+    customInstruction = ''
+  }) {
     const apiKey = (localStorage.getItem('edukids_gemini_key') || '').trim();
-    if (apiKey) {
-      try {
-        const schema = {
+    if (!apiKey) {
+      return { ok: false, code: 'NO_KEY', error: 'Chưa có Gemini API Key. Thầy/cô vui lòng nhập API Key hoặc chuyển sang tab "Soạn sẵn Prompt" để dùng ChatGPT/Gemini miễn phí.' };
+    }
+    const cleanKhbd = String(khbdText || '').trim();
+    if (!cleanKhbd) {
+      return { ok: false, code: 'EMPTY_KHBD', error: 'Chưa có nội dung KHBD. Vui lòng tải file KHBD (.docx/.pdf/.txt) hoặc dán nội dung bài dạy.' };
+    }
+
+    const schema = {
+      type: 'OBJECT',
+      properties: {
+        suggestedTitle: { type: 'STRING' },
+        questions: {
           type: 'ARRAY',
           items: {
             type: 'OBJECT',
@@ -1069,52 +1355,181 @@ const SmartHomeworkHelper = {
             },
             required: ['type', 'text', 'explanation']
           }
-        };
-        const prompt = `Tạo ${count} câu hỏi bài tập về nhà cho học sinh Tiểu học (Lớp ${grade}, môn ${subject}).
-Dựa trên nội dung sau (nếu có): """${rawText.slice(0, 8000)}"""
-Mỗi câu có type là "mcq" (4 options, correctIndex 0-3), "tf" (correctBool true/false), hoặc "fill" (acceptedAnswers). Ngôn ngữ thân thiện với học sinh tiểu học.`;
-        const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
-        for (const m of models) {
-          const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(apiKey)}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{ role: 'user', parts: [{ text: prompt }] }],
-              generationConfig: { responseMimeType: 'application/json', responseSchema: schema }
-            })
-          });
-          if (res.ok) {
-            const data = await res.json();
-            const txt = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-            if (txt) {
-              const arr = JSON.parse(txt);
-              return {
-                mode: `Gemini AI (${m})`,
-                questions: arr.map((q, i) => ({
-                  id: 'q-' + Date.now() + '-' + i,
-                  type: ['mcq', 'tf', 'fill'].includes(q.type) ? q.type : 'mcq',
-                  text: q.text,
-                  options: q.options || ['A', 'B', 'C', 'D'],
-                  correctIndex: Number(q.correctIndex) || 0,
-                  correctBool: !!q.correctBool,
-                  acceptedAnswers: q.acceptedAnswers || '',
-                  explanation: q.explanation || '',
-                  points: 1
-                }))
-              };
-            }
-          }
         }
-      } catch (_) {}
+      },
+      required: ['suggestedTitle', 'questions']
+    };
+
+    const prompt = `Bạn là giáo viên Tiểu học giàu kinh nghiệm, am hiểu Chương trình GDPT 2018 và Thông tư 27.
+Hãy đọc kỹ Kế hoạch bài dạy (KHBD) dưới đây và tạo bộ ${count} câu hỏi bài tập về nhà bám sát mục tiêu, kiến thức trọng tâm và hoạt động luyện tập trong KHBD.
+
+Thông tin lớp học:
+- Môn học: ${subject}
+- Khối lớp: Lớp ${grade} (Tiểu học)
+- Số lượng: Đúng ${count} câu hỏi
+- Dạng câu hỏi: ${this._describeQuestionTypeRule(questionTypeMode)}
+- Mức độ nhận thức: ${this._describeDifficultyRule(difficultyLevel)}
+${customInstruction ? `- Yêu cầu bổ sung của giáo viên: ${customInstruction}` : ''}
+
+Yêu cầu chất lượng:
+1. Ngôn ngữ trong sáng, gần gũi, dễ hiểu với học sinh Lớp ${grade}; câu hỏi không đánh đố, không mơ hồ.
+2. Mỗi câu phải có "explanation" ngắn gọn, khích lệ để hiện cho học sinh sau khi nộp bài.
+3. Với "mcq": bắt buộc có đúng 4 phần tử trong "options" (chỉ viết nội dung phương án, KHÔNG ghi tiền tố "A. ", "B. "), "correctIndex" từ 0 đến 3.
+4. Với "tf": bắt buộc có "correctBool" là true hoặc false.
+5. Với "fill": bắt buộc có "acceptedAnswers" ngắn gọn (có thể dùng "|" cho nhiều đáp án tương đương).
+6. Đặt "suggestedTitle" là tên bài tập ngắn gọn, rõ ràng theo tên bài học trong KHBD.
+
+NỘI DUNG KHBD ĐÍNH KÈM:
+"""
+${cleanKhbd.slice(0, 24000)}
+"""`;
+
+    const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+    let lastError = 'Không thể kết nối tới Gemini AI.';
+
+    for (const m of models) {
+      try {
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            generationConfig: {
+              responseMimeType: 'application/json',
+              responseSchema: schema,
+              temperature: 0.4
+            }
+          })
+        });
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => ({}));
+          const msg = errBody?.error?.message || `HTTP ${res.status}`;
+          lastError = `Gemini (${m}): ${msg}`;
+          if (res.status === 400 || res.status === 403) break;
+          continue;
+        }
+        const data = await res.json();
+        const txt = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (!txt) {
+          lastError = `Gemini (${m}) không trả về nội dung hợp lệ.`;
+          continue;
+        }
+        const parsed = JSON.parse(txt);
+        const questions = this._normalizeAiQuestions(parsed?.questions);
+        if (questions.length > 0) {
+          return {
+            ok: true,
+            mode: `Gemini AI (${m})`,
+            suggestedTitle: String(parsed?.suggestedTitle || '').trim(),
+            questions
+          };
+        }
+        lastError = 'AI trả về danh sách câu hỏi trống.';
+      } catch (err) {
+        lastError = err?.message || 'Lỗi kết nối mạng tới Gemini AI.';
+      }
     }
 
-    // Thử phân tích định dạng câu hỏi có sẵn trong văn bản
-    const parsed = this.parseQuestionsFromText(rawText);
-    if (parsed.length > 0) {
-      return { mode: 'Trích xuất tự động từ văn bản', questions: parsed };
+    return { ok: false, code: 'API_ERROR', error: lastError };
+  },
+
+  buildKHBDExternalPrompt({
+    khbdText = '',
+    fileName = '',
+    subject = 'Toán',
+    grade = 3,
+    count = 8,
+    questionTypeMode = 'mix',
+    difficultyLevel = 'balanced',
+    outputFormat = 'word',
+    includeKhbdContent = true,
+    customInstruction = ''
+  }) {
+    const cleanKhbd = String(khbdText || '').trim();
+    const typeRule = this._describeQuestionTypeRule(questionTypeMode);
+    const diffRule = this._describeDifficultyRule(difficultyLevel);
+
+    const outputDirective = outputFormat === 'word'
+      ? `YÊU CẦU ĐẦU RA (FILE WORD THEO MẪU):
+- Hãy tạo cho tôi một file Word (.docx) hoàn chỉnh để tải về (tên gợi ý: BaiTap_${subject.replace(/\s+/g, '')}_Lop${grade}.docx), đồng thời hiển thị nguyên văn nội dung trong khung trả lời để tôi kiểm tra nhanh.
+- Nội dung bên trong file Word PHẢI tuân thủ TUYỆT ĐỐI cấu trúc mẫu dưới đây (không dùng bảng biểu cho câu hỏi, không đánh số La Mã, không gộp nhiều phương án lên một dòng nếu không cần thiết) để hệ thống EduKids tự động nhập được 100%.`
+      : `YÊU CẦU ĐẦU RA (VĂN BẢN CHUẨN MẪU):
+- Chỉ trả về danh sách câu hỏi theo ĐÚNG định dạng mẫu bên dưới (không thêm lời bình luận thừa, không dùng bảng biểu) để tôi copy dán trực tiếp vào Word hoặc hệ thống EduKids.`;
+
+    const templateSample = `=== MẪU ĐỊNH DẠNG BẮT BUỘC ===
+Câu 1: (Trắc nghiệm) [Nội dung câu hỏi rõ ràng cho HS Lớp ${grade}]
+A. [Phương án A]
+B. [Phương án B]
+C. [Phương án C]
+D. [Phương án D]
+Đáp án: B
+Giải thích: [Giải thích ngắn gọn, thân thiện]
+
+Câu 2: (Đúng/Sai) [Nhận định để học sinh chọn Đúng hoặc Sai]
+Đáp án: Đúng
+Giải thích: [Giải thích ngắn gọn]
+
+Câu 3: (Điền đáp án) [Câu hỏi có chỗ trống "..."]
+Đáp án: [Đáp án ngắn gọn; nếu có nhiều cách viết đúng thì ngăn cách bằng dấu |]
+Giải thích: [Giải thích ngắn gọn]
+================================`;
+
+    const khbdSection = (includeKhbdContent && cleanKhbd)
+      ? `NỘI DUNG KẾ HOẠCH BÀI DẠY (KHBD${fileName ? ` - File: ${fileName}` : ''}):
+"""
+${cleanKhbd.slice(0, 20000)}
+"""`
+      : `TÀI LIỆU KẾ HOẠCH BÀI DẠY (KHBD):
+[Tôi đã đính kèm file KHBD${fileName ? ` (${fileName})` : ''} cùng tin nhắn này — hoặc sẽ dán nội dung KHBD ngay bên dưới. Hãy đọc kỹ phần Yêu cầu cần đạt, Kiến thức mới và Luyện tập trong KHBD đó để soạn câu hỏi.]`;
+
+    return `Bạn là giáo viên Tiểu học giàu kinh nghiệm, am hiểu Chương trình GDPT 2018 và Thông tư 27/2020/TT-BGDĐT.
+Hãy dựa sát vào Kế hoạch bài dạy (KHBD) gửi kèm để soạn bộ câu hỏi bài tập về nhà cho học sinh.
+
+THÔNG TIN BÀI TẬP:
+- Môn học: ${subject}
+- Khối lớp: Lớp ${grade} (Tiểu học)
+- Số lượng: Đúng ${count} câu hỏi (đánh số liên tục từ Câu 1 đến Câu ${count})
+- Dạng câu hỏi: ${typeRule}
+- Mức độ nhận thức: ${diffRule}
+${customInstruction ? `- Yêu cầu bổ sung của giáo viên: ${customInstruction}` : ''}
+
+QUY TẮC SOẠN CÂU HỎI:
+1. Bám sát mục tiêu bài học, kiến thức trọng tâm và phần luyện tập/vận dụng trong KHBD.
+2. Ngôn ngữ thân thiện, trong sáng, phù hợp tâm lý lứa tuổi học sinh Lớp ${grade}.
+3. Với câu Trắc nghiệm: 4 phương án A, B, C, D hợp lý, không trùng lặp; dòng "Đáp án:" chỉ ghi 1 chữ cái (A, B, C hoặc D).
+4. Với câu Đúng/Sai: dòng "Đáp án:" chỉ ghi "Đúng" hoặc "Sai".
+5. Với câu Điền đáp án: đáp án ngắn gọn (1 con số hoặc 1-3 từ), dòng "Đáp án:" ghi trực tiếp đáp án đúng.
+6. Mỗi câu đều có dòng "Giải thích:" ngắn gọn để học sinh tự học sau khi nộp bài.
+
+${outputDirective}
+
+${templateSample}
+
+${khbdSection}`;
+  },
+
+  async generateWithGeminiOrFallback(rawText, subject, grade, count = 6) {
+    // 1. Ưu tiên nhận diện nhanh nếu văn bản đã đúng mẫu Câu 1: ... A. ... Đáp án: ...
+    const parsedDirect = this.parseQuestionsFromText(rawText);
+    if (parsedDirect.length > 0) {
+      return { mode: 'Trích xuất chuẩn mẫu từ Word/Văn bản', questions: parsedDirect };
     }
 
-    // Dự phòng sinh câu hỏi theo môn & khối
+    // 2. Nếu văn bản thô chưa đúng mẫu và có Gemini Key thì nhờ AI chuẩn hóa/tạo câu hỏi
+    const apiKey = (localStorage.getItem('edukids_gemini_key') || '').trim();
+    if (apiKey) {
+      const aiRes = await this.generateFromKHBDWithGemini({
+        khbdText: rawText,
+        subject,
+        grade,
+        count
+      });
+      if (aiRes.ok && aiRes.questions.length > 0) {
+        return { mode: aiRes.mode, questions: aiRes.questions, suggestedTitle: aiRes.suggestedTitle };
+      }
+    }
+
+    // 3. Dự phòng sinh câu hỏi theo môn & khối
     return {
       mode: 'Sinh bài tập thông minh cục bộ',
       questions: this.generateQuickQuestions(subject, grade, count)

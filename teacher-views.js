@@ -432,18 +432,27 @@ const TeacherViews = {
           </div>
         </div>
 
-        <!-- Công cụ thêm nhanh câu hỏi -->
-        <div class="bg-gradient-to-r from-indigo-50 to-sky-50 rounded-3xl border border-indigo-200/70 p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div>
-            <h3 class="font-extrabold text-indigo-900 text-sm flex items-center gap-2">
-              <i data-lucide="wand-2" class="w-4 h-4 text-indigo-600"></i> Tạo câu hỏi nhanh cho Tiểu học
-            </h3>
-            <p class="text-xs text-indigo-700/80 mt-0.5">Tự động sinh bài tập chuẩn môn & khối, hoặc nhập từ file Word (.docx), PDF, văn bản.</p>
+        <!-- Công cụ thêm nhanh câu hỏi từ KHBD / AI / Word -->
+        <div class="bg-gradient-to-r from-indigo-50 via-sky-50 to-violet-50 rounded-3xl border border-indigo-200/80 p-5 flex flex-col xl:flex-row xl:items-center justify-between gap-4 shadow-sm">
+          <div class="space-y-1">
+            <div class="flex flex-wrap items-center gap-2">
+              <h3 class="font-extrabold text-indigo-950 text-sm sm:text-base flex items-center gap-2">
+                <i data-lucide="sparkles" class="w-4 h-4 text-indigo-600"></i> Tạo câu hỏi bằng AI từ KHBD & Word mẫu
+              </h3>
+              ${d._khbdText ? `<span class="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[11px] font-bold">📎 KHBD sẵn sàng (${app.esc(d._khbdFileName || 'Văn bản')})</span>` : ''}
+            </div>
+            <p class="text-xs text-indigo-800/80">Đính kèm Kế hoạch bài dạy (KHBD) để AI tạo câu hỏi trực tiếp, hoặc soạn sẵn Prompt gửi ChatGPT/Gemini tạo file Word theo mẫu.</p>
           </div>
           <div class="flex flex-wrap gap-2">
-            <button onclick="app.quickGenerateQuestions(5)" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-sm cursor-pointer">⚡ Sinh nhanh 5 câu</button>
-            <button onclick="app.quickGenerateQuestions(10)" class="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs shadow-sm cursor-pointer">⚡ Sinh nhanh 10 câu</button>
-            <button onclick="app.openImportQuestionsModal()" class="px-3.5 py-2 rounded-xl bg-white border border-indigo-200 text-indigo-700 hover:bg-indigo-50 font-bold text-xs cursor-pointer">📄 Nhập từ Word / PDF / Văn bản</button>
+            <button onclick="app.openKhbdAiModal('ai')" class="px-4 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white font-extrabold text-xs shadow-sm flex items-center gap-1.5 cursor-pointer">
+              <i data-lucide="wand-2" class="w-3.5 h-3.5"></i> AI tạo từ KHBD
+            </button>
+            <button onclick="app.openKhbdAiModal('prompt')" class="px-3.5 py-2.5 rounded-xl bg-white border border-violet-300 text-violet-700 hover:bg-violet-50 font-extrabold text-xs shadow-sm flex items-center gap-1.5 cursor-pointer">
+              <i data-lucide="message-square-code" class="w-3.5 h-3.5"></i> Soạn Prompt (Word mẫu)
+            </button>
+            <button onclick="app.openImportQuestionsModal()" class="px-3.5 py-2.5 rounded-xl bg-white border border-indigo-200 text-indigo-700 hover:bg-indigo-50 font-bold text-xs cursor-pointer">📄 Nhập Word / PDF</button>
+            <button onclick="app.quickGenerateQuestions(5)" class="px-3 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs shadow-sm cursor-pointer">⚡ +5 câu</button>
+            <button onclick="app.quickGenerateQuestions(10)" class="px-3 py-2.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white font-bold text-xs shadow-sm cursor-pointer">⚡ +10 câu</button>
           </div>
         </div>
 

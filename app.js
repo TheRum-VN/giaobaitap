@@ -879,16 +879,365 @@ const app = {
     this.showToast(`Đã sinh nhanh ${count} câu hỏi ${d.subject} Lớp ${d.grade}!`, 'success');
   },
 
+  downloadWordTemplate() {
+    SmartHomeworkHelper.downloadWordQuestionTemplate();
+    this.showToast('Đã tải file Word mẫu (Mau_Cau_Hoi_EduKids.docx)!', 'success');
+  },
+
+  openKhbdAiModal(initialTab = 'ai') {
+    if (!this.draftAssignment) this.initDraftAssignment();
+    const hasKey = !!(localStorage.getItem('edukids_gemini_key') || '').trim();
+    const prev = this._khbdModalState || {};
+    this._khbdModalState = {
+      activeTab: initialTab === 'prompt' ? 'prompt' : 'ai',
+      count: prev.count || 8,
+      questionTypeMode: prev.questionTypeMode || 'mix',
+      difficultyLevel: prev.difficultyLevel || 'balanced',
+      replaceMode: prev.replaceMode || 'append',
+      outputFormat: prev.outputFormat || 'word',
+      includeKhbdContent: prev.includeKhbdContent !== undefined ? prev.includeKhbdContent : true,
+      customInstruction: prev.customInstruction || '',
+      showKeyEditor: !hasKey,
+      errorMsg: ''
+    };
+    this.openModal('AI tạo câu hỏi từ KHBD & Soạn Prompt', '', '');
+    this.renderKhbdAiModal();
+  },
+
+  switchKhbdTab(tab) {
+    if (!this._khbdModalState) return;
+    this._khbdModalState.activeTab = tab;
+    this._khbdModalState.errorMsg = '';
+    this.renderKhbdAiModal();
+  },
+
+  renderKhbdAiModal() {
+    const d = this.draftAssignment;
+    const st = this._khbdModalState;
+    if (!d || !st) return;
+
+    const savedKey = (localStorage.getItem('edukids_gemini_key') || '').trim();
+    const khbdText = d._khbdText || '';
+    const charCount = khbdText.trim().length;
+    const subjects = ['Toán', 'Tiếng Việt', 'Tiếng Anh', 'Tự nhiên & Xã hội', 'Khoa học', 'Lịch sử & Địa lý', 'Tin học', 'Đạo đức'];
+
+    const bodyHtml = `
+      <div class="space-y-4">
+        <!-- Khu vực gửi kèm KHBD -->
+        <div class="p-4 rounded-2xl bg-indigo-50/70 border border-indigo-200 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p class="text-xs sm:text-sm font-extrabold text-indigo-950">1. Kế hoạch bài dạy (KHBD) gửi kèm</p>
+              <p class="text-[11px] text-indigo-700/80">Tải lên file KHBD (.docx, .pdf, .txt) hoặc dán trực tiếp nội dung bài dạy bên dưới.</p>
+            </div>
+            <div class="flex items-center gap-2">
+              <label class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs cursor-pointer shadow-sm">
+                📎 Chọn file KHBD
+                <input type="file" accept=".docx,.pdf,.txt" class="hidden" onchange="app.loadKhbdFile(event)">
+              </label>
+              ${khbdText ? `<button type="button" onclick="app.clearKhbdAttachment()" class="px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-slate-600 hover:text-rose-600 text-xs font-bold cursor-pointer">Xóa</button>` : ''}
+            </div>
+          </div>
+
+          ${d._khbdFileName ? `
+            <div class="flex items-center justify-between px-3 py-2 rounded-xl bg-white border border-emerald-200 text-xs">
+              <span class="font-bold text-emerald-700 truncate">📄 ${this.esc(d._khbdFileName)}</span>
+              <span class="text-slate-500 font-semibold shrink-0 ml-2">${charCount.toLocaleString('vi-VN')} ký tự</span>
+            </div>` : ''}
+
+          <textarea id="khbd-source-text" rows="4" oninput="app.onKhbdTextInput(this.value)" placeholder="Nội dung KHBD sẽ hiện ở đây sau khi chọn file, hoặc thầy/cô có thể dán trực tiếp Yêu cầu cần đạt / Hoạt động dạy học từ giáo án..." class="w-full p-3 rounded-xl border border-indigo-200 bg-white text-xs leading-relaxed focus:outline-none focus:border-indigo-500">${this.esc(khbdText)}</textarea>
+        </div>
+
+        <!-- Cấu hình câu hỏi -->
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <div>
+            <label class="block text-[11px] font-bold text-slate-600 mb-1">Môn học</label>
+            <select onchange="app.draftAssignment.subject=this.value; app.refreshKhbdPromptPreview()" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold">
+              ${subjects.map((s) => `<option value="${s}" ${d.subject === s ? 'selected' : ''}>${s}</option>`).join('')}
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-600 mb-1">Khối lớp</label>
+            <select onchange="app.draftAssignment.grade=Number(this.value); app.refreshKhbdPromptPreview()" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold">
+              ${[1, 2, 3, 4, 5].map((g) => `<option value="${g}" ${Number(d.grade) === g ? 'selected' : ''}>Lớp ${g}</option>`).join('')}
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-600 mb-1">Số lượng câu</label>
+            <select onchange="app._khbdModalState.count=Number(this.value); app.refreshKhbdPromptPreview()" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold">
+              ${[5, 8, 10, 12, 15, 20].map((n) => `<option value="${n}" ${st.count === n ? 'selected' : ''}>${n} câu</option>`).join('')}
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-600 mb-1">Mức độ (TT27)</label>
+            <select onchange="app._khbdModalState.difficultyLevel=this.value; app.refreshKhbdPromptPreview()" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold">
+              <option value="balanced" ${st.difficultyLevel === 'balanced' ? 'selected' : ''}>Cân bằng (NB-TH-VD)</option>
+              <option value="basic" ${st.difficultyLevel === 'basic' ? 'selected' : ''}>Cơ bản (NB & TH)</option>
+              <option value="advanced" ${st.difficultyLevel === 'advanced' ? 'selected' : ''}>Nâng cao (TH & VD)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div>
+            <label class="block text-[11px] font-bold text-slate-600 mb-1">Dạng câu hỏi</label>
+            <select onchange="app._khbdModalState.questionTypeMode=this.value; app.refreshKhbdPromptPreview()" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold">
+              <option value="mix" ${st.questionTypeMode === 'mix' ? 'selected' : ''}>Kết hợp (Trắc nghiệm + Đúng/Sai + Điền đáp án)</option>
+              <option value="mcq" ${st.questionTypeMode === 'mcq' ? 'selected' : ''}>Chỉ Trắc nghiệm 4 lựa chọn (A/B/C/D)</option>
+              <option value="tf" ${st.questionTypeMode === 'tf' ? 'selected' : ''}>Chỉ Đúng / Sai</option>
+              <option value="fill" ${st.questionTypeMode === 'fill' ? 'selected' : ''}>Chỉ Điền đáp án ngắn</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-600 mb-1">Yêu cầu thêm cho AI (tùy chọn)</label>
+            <input value="${this.esc(st.customInstruction)}" oninput="app._khbdModalState.customInstruction=this.value; app.refreshKhbdPromptPreview()" placeholder="VD: Tập trung phần Luyện tập, có 2 bài toán thực tế..." class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs">
+          </div>
+        </div>
+
+        <!-- Tabs chọn cách thực hiện -->
+        <div class="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-2xl">
+          <button type="button" onclick="app.switchKhbdTab('ai')" class="py-2.5 px-3 rounded-xl text-xs font-extrabold transition cursor-pointer ${st.activeTab === 'ai' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600 hover:text-slate-800'}">
+            🤖 Dùng AI tạo trực tiếp
+          </button>
+          <button type="button" onclick="app.switchKhbdTab('prompt')" class="py-2.5 px-3 rounded-xl text-xs font-extrabold transition cursor-pointer ${st.activeTab === 'prompt' ? 'bg-white text-violet-700 shadow-sm' : 'text-slate-600 hover:text-slate-800'}">
+            📝 Soạn Prompt gửi AI (Word mẫu)
+          </button>
+        </div>
+
+        ${st.activeTab === 'ai' ? `
+          <div class="p-4 rounded-2xl border border-slate-200 bg-slate-50/70 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2 text-xs">
+                ${savedKey
+                  ? `<span class="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700 font-bold">✅ Đã cấu hình Gemini API Key</span>`
+                  : `<span class="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 font-bold">⚠️ Chưa có Gemini API Key</span>`}
+              </div>
+              <button type="button" onclick="app._khbdModalState.showKeyEditor=!app._khbdModalState.showKeyEditor; app.renderKhbdAiModal()" class="text-xs font-bold text-indigo-600 hover:underline cursor-pointer">
+                ${st.showKeyEditor ? 'Ẩn ô nhập Key' : (savedKey ? 'Đổi API Key' : 'Nhập API Key')}
+              </button>
+            </div>
+
+            ${st.showKeyEditor ? `
+              <div class="p-3 rounded-xl bg-white border border-indigo-100 space-y-2">
+                <div class="flex gap-2">
+                  <input id="khbd-gemini-key-input" type="password" value="${this.esc(savedKey)}" placeholder="Dán Gemini API Key (AIzaSy...)" class="flex-1 px-3 py-2 rounded-xl border border-slate-300 text-xs font-mono">
+                  <button type="button" onclick="app.saveInlineGeminiKey()" class="px-3.5 py-2 rounded-xl bg-indigo-600 text-white font-bold text-xs cursor-pointer">Lưu Key</button>
+                </div>
+                <p class="text-[11px] text-slate-500">
+                  Lấy key miễn phí tại <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" class="text-indigo-600 font-bold underline">Google AI Studio</a>, hoặc bấm sang tab
+                  <button type="button" onclick="app.switchKhbdTab('prompt')" class="text-violet-700 font-bold underline cursor-pointer">Soạn Prompt gửi AI ngoài</button> để dùng ChatGPT / Gemini web miễn phí!
+                </p>
+              </div>` : ''}
+
+            <div class="flex flex-wrap items-center gap-4 text-xs font-semibold text-slate-700">
+              <label class="flex items-center gap-1.5 cursor-pointer">
+                <input type="radio" name="khbd-replace-mode" value="append" ${st.replaceMode === 'append' ? 'checked' : ''} onchange="app._khbdModalState.replaceMode='append'" class="accent-indigo-600">
+                Thêm vào bài tập hiện có
+              </label>
+              <label class="flex items-center gap-1.5 cursor-pointer">
+                <input type="radio" name="khbd-replace-mode" value="replace" ${st.replaceMode === 'replace' ? 'checked' : ''} onchange="app._khbdModalState.replaceMode='replace'" class="accent-indigo-600">
+                Thay thế toàn bộ câu hỏi hiện có
+              </label>
+            </div>
+
+            ${st.errorMsg ? `
+              <div class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 space-y-1.5">
+                <p class="font-bold">${this.esc(st.errorMsg)}</p>
+                <button type="button" onclick="app.switchKhbdTab('prompt')" class="text-violet-700 font-extrabold underline cursor-pointer">→ Chuyển sang Soạn Prompt gửi ChatGPT / Gemini ngay</button>
+              </div>` : ''}
+          </div>
+        ` : `
+          <div class="p-4 rounded-2xl border border-violet-200 bg-violet-50/50 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap gap-3 text-xs font-bold text-slate-700">
+                <label class="flex items-center gap-1.5 cursor-pointer">
+                  <input type="radio" name="khbd-out-fmt" value="word" ${st.outputFormat === 'word' ? 'checked' : ''} onchange="app._khbdModalState.outputFormat='word'; app.refreshKhbdPromptPreview()" class="accent-violet-600">
+                  Yêu cầu AI tạo file Word (.docx) theo mẫu
+                </label>
+                <label class="flex items-center gap-1.5 cursor-pointer">
+                  <input type="radio" name="khbd-out-fmt" value="text" ${st.outputFormat === 'text' ? 'checked' : ''} onchange="app._khbdModalState.outputFormat='text'; app.refreshKhbdPromptPreview()" class="accent-violet-600">
+                  Trả về văn bản chuẩn mẫu để copy
+                </label>
+              </div>
+              <button type="button" onclick="app.downloadWordTemplate()" class="px-3 py-1.5 rounded-xl bg-white border border-violet-300 text-violet-700 hover:bg-violet-100 font-bold text-xs cursor-pointer">
+                ⬇️ Tải file Word (.docx) mẫu
+              </button>
+            </div>
+
+            <label class="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+              <input type="checkbox" ${st.includeKhbdContent ? 'checked' : ''} onchange="app._khbdModalState.includeKhbdContent=this.checked; app.refreshKhbdPromptPreview()" class="w-4 h-4 accent-violet-600">
+              Gửi kèm nội dung KHBD vào cuối Prompt (bỏ tích nếu thầy/cô muốn tự tải file KHBD lên ChatGPT/Gemini)
+            </label>
+
+            <div>
+              <div class="flex items-center justify-between mb-1">
+                <label class="text-[11px] font-bold text-violet-900">Prompt đã soạn sẵn (có thể chỉnh sửa trước khi sao chép):</label>
+                <button type="button" onclick="app.copyKhbdPrompt()" class="px-3 py-1 rounded-lg bg-violet-600 hover:bg-violet-700 text-white font-bold text-xs cursor-pointer">📋 Sao chép Prompt</button>
+              </div>
+              <textarea id="khbd-prompt-output" rows="8" class="w-full p-3 rounded-xl border border-violet-200 bg-white font-mono text-[11px] leading-relaxed focus:outline-none focus:border-violet-500"></textarea>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-slate-600">
+              <span>💡 Sau khi AI tạo xong file Word (.docx) hoặc văn bản, bấm <b>"Nhập kết quả vào bài tập"</b> để tự động tách câu hỏi.</span>
+              <div class="flex gap-2 font-bold">
+                <a href="https://chatgpt.com/" target="_blank" rel="noopener" class="text-emerald-700 hover:underline">Mở ChatGPT ↗</a>
+                <a href="https://gemini.google.com/" target="_blank" rel="noopener" class="text-indigo-700 hover:underline">Mở Gemini ↗</a>
+              </div>
+            </div>
+          </div>
+        `}
+      </div>`;
+
+    const footerHtml = st.activeTab === 'ai'
+      ? `<button type="button" onclick="app.closeModal()" class="px-4 py-2 rounded-xl bg-slate-100 font-bold text-slate-600 cursor-pointer">Đóng</button>
+         <button type="button" onclick="app.handleGenerateFromKhbdAi()" class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white font-extrabold text-xs sm:text-sm shadow cursor-pointer">✨ Tạo câu hỏi từ KHBD ngay</button>`
+      : `<button type="button" onclick="app.closeModal()" class="px-4 py-2 rounded-xl bg-slate-100 font-bold text-slate-600 cursor-pointer">Đóng</button>
+         <button type="button" onclick="app.copyKhbdPrompt()" class="px-4 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white font-extrabold text-xs sm:text-sm cursor-pointer">📋 Sao chép Prompt</button>
+         <button type="button" onclick="app.openImportQuestionsModal()" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs sm:text-sm cursor-pointer">📥 Nhập kết quả từ AI →</button>`;
+
+    document.getElementById('modal-body').innerHTML = bodyHtml;
+    document.getElementById('modal-footer').innerHTML = footerHtml;
+    lucide.createIcons();
+    if (st.activeTab === 'prompt') {
+      this.refreshKhbdPromptPreview();
+    }
+  },
+
+  onKhbdTextInput(val) {
+    if (!this.draftAssignment) return;
+    this.draftAssignment._khbdText = val;
+    if (this._khbdModalState?.activeTab === 'prompt') {
+      this.refreshKhbdPromptPreview();
+    }
+  },
+
+  async loadKhbdFile(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+    this.showLoader('Đang đọc nội dung KHBD...');
+    try {
+      const text = await SmartHomeworkHelper.extractTextFromFile(file);
+      if (!text || !text.trim()) {
+        this.hideLoader();
+        return this.showToast('Không đọc được văn bản từ file này (file ảnh scan chưa hỗ trợ OCR).', 'error');
+      }
+      this.draftAssignment._khbdText = text.trim();
+      this.draftAssignment._khbdFileName = file.name;
+      this.hideLoader();
+      this.renderKhbdAiModal();
+      this.showToast(`Đã đọc KHBD "${file.name}"!`, 'success');
+    } catch (err) {
+      this.hideLoader();
+      this.showToast('Lỗi đọc file KHBD: ' + err.message, 'error');
+    }
+    event.target.value = '';
+  },
+
+  clearKhbdAttachment() {
+    if (!this.draftAssignment) return;
+    this.draftAssignment._khbdText = '';
+    this.draftAssignment._khbdFileName = '';
+    this.renderKhbdAiModal();
+  },
+
+  saveInlineGeminiKey() {
+    const input = document.getElementById('khbd-gemini-key-input');
+    if (!input) return;
+    const key = input.value.trim();
+    localStorage.setItem('edukids_gemini_key', key);
+    if (this._khbdModalState) {
+      this._khbdModalState.showKeyEditor = !key;
+      this._khbdModalState.errorMsg = '';
+    }
+    this.renderKhbdAiModal();
+    this.showToast(key ? 'Đã lưu Gemini API Key!' : 'Đã xóa Gemini API Key.', key ? 'success' : 'info');
+  },
+
+  refreshKhbdPromptPreview() {
+    const out = document.getElementById('khbd-prompt-output');
+    const d = this.draftAssignment;
+    const st = this._khbdModalState;
+    if (!out || !d || !st) return;
+    out.value = SmartHomeworkHelper.buildKHBDExternalPrompt({
+      khbdText: d._khbdText || '',
+      fileName: d._khbdFileName || '',
+      subject: d.subject,
+      grade: d.grade,
+      count: st.count,
+      questionTypeMode: st.questionTypeMode,
+      difficultyLevel: st.difficultyLevel,
+      outputFormat: st.outputFormat,
+      includeKhbdContent: st.includeKhbdContent,
+      customInstruction: st.customInstruction
+    });
+  },
+
+  copyKhbdPrompt() {
+    const out = document.getElementById('khbd-prompt-output');
+    if (!out || !out.value.trim()) return;
+    this.copyRawText(out.value);
+    this.showToast('Đã sao chép Prompt! Hãy dán vào ChatGPT / Gemini / Claude.', 'success');
+  },
+
+  async handleGenerateFromKhbdAi() {
+    const d = this.draftAssignment;
+    const st = this._khbdModalState;
+    if (!d || !st) return;
+
+    const srcEl = document.getElementById('khbd-source-text');
+    if (srcEl) d._khbdText = srcEl.value;
+
+    this.showLoader('Gemini AI đang đọc KHBD và soạn câu hỏi...');
+    const res = await SmartHomeworkHelper.generateFromKHBDWithGemini({
+      khbdText: d._khbdText || '',
+      subject: d.subject,
+      grade: d.grade,
+      count: st.count,
+      questionTypeMode: st.questionTypeMode,
+      difficultyLevel: st.difficultyLevel,
+      customInstruction: st.customInstruction
+    });
+    this.hideLoader();
+
+    if (!res.ok) {
+      st.errorMsg = res.error;
+      if (res.code === 'NO_KEY') st.showKeyEditor = true;
+      this.renderKhbdAiModal();
+      return this.showToast(res.error, 'error');
+    }
+
+    const isSingleEmpty = d.questions.length === 1 && !d.questions[0].text.trim();
+    if (st.replaceMode === 'replace' || isSingleEmpty) {
+      d.questions = res.questions;
+    } else {
+      d.questions.push(...res.questions);
+    }
+
+    if (!d.title.trim() && res.suggestedTitle) {
+      d.title = res.suggestedTitle;
+    }
+
+    this.closeModal();
+    this.renderCurrentTab();
+    this.showToast(`AI đã tạo thành công ${res.questions.length} câu hỏi từ KHBD (${res.mode})!`, 'success');
+  },
+
   openImportQuestionsModal() {
     this.openModal(
       'Nhập câu hỏi từ Word / PDF / Văn bản',
       `<div class="space-y-4">
-        <p class="text-xs text-slate-600">Tải file <b>.docx, .pdf, .txt</b> hoặc dán nội dung câu hỏi theo mẫu (Câu 1: ... A. ... B. ... Đáp án: A) để hệ thống tự tách câu hỏi.</p>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <p class="text-xs text-slate-600 flex-1">Tải file <b>.docx, .pdf, .txt</b> (bao gồm file Word do ChatGPT/Gemini tạo theo mẫu) hoặc dán văn bản bên dưới.</p>
+          <button type="button" onclick="app.downloadWordTemplate()" class="px-3 py-1.5 rounded-xl bg-violet-50 border border-violet-200 text-violet-700 hover:bg-violet-100 font-bold text-xs shrink-0 cursor-pointer">
+            ⬇️ Tải file Word (.docx) mẫu
+          </button>
+        </div>
         <label class="block p-4 rounded-2xl border-2 border-dashed border-indigo-300 bg-indigo-50/40 text-center cursor-pointer hover:bg-indigo-50">
           <input type="file" accept=".docx,.pdf,.txt" class="hidden" onchange="app.loadTextFromImportFile(event)">
           <span class="text-xs font-extrabold text-indigo-700">📁 Chọn file Word (.docx), PDF hoặc TXT</span>
         </label>
-        <textarea id="imp-q-text" rows="7" placeholder="Câu 1: 25 + 15 bằng bao nhiêu?&#10;A. 30&#10;B. 40&#10;C. 35&#10;D. 45&#10;Đáp án: B" class="w-full p-3 rounded-xl border border-slate-300 text-xs sm:text-sm"></textarea>
+        <textarea id="imp-q-text" rows="8" placeholder="Câu 1: (Trắc nghiệm) 25 + 15 bằng bao nhiêu?&#10;A. 30&#10;B. 40&#10;C. 35&#10;D. 45&#10;Đáp án: B&#10;Giải thích: 25 + 15 = 40.&#10;&#10;Câu 2: (Đúng/Sai) Số 45 lớn hơn 50.&#10;Đáp án: Sai&#10;&#10;Câu 3: (Điền đáp án) 6 × 7 = ...&#10;Đáp án: 42" class="w-full p-3 rounded-xl border border-slate-300 text-xs sm:text-sm"></textarea>
+        <p class="text-[11px] text-slate-500">Muốn AI tự nghĩ câu hỏi từ giáo án (KHBD)? <button type="button" onclick="app.openKhbdAiModal('prompt')" class="text-indigo-600 font-bold underline cursor-pointer">Mở công cụ AI / Soạn Prompt từ KHBD →</button></p>
       </div>`,
       `<button onclick="app.closeModal()" class="px-4 py-2 rounded-xl bg-slate-100 font-bold cursor-pointer">Hủy</button>
        <button onclick="app.handleImportQuestionsFromText()" class="px-5 py-2 rounded-xl bg-indigo-600 text-white font-bold cursor-pointer">Phân tích & Thêm câu hỏi</button>`
@@ -922,6 +1271,9 @@ const app = {
       d.questions = res.questions;
     } else {
       d.questions.push(...res.questions);
+    }
+    if (!d.title.trim() && res.suggestedTitle) {
+      d.title = res.suggestedTitle;
     }
     this.closeModal();
     this.renderCurrentTab();
@@ -987,6 +1339,8 @@ const app = {
       updatedAt: now
     };
     delete record._isEditing;
+    delete record._khbdText;
+    delete record._khbdFileName;
 
     await LocalDB.put('assignments', record);
     await SheetSync.queueMutation('assignments', 'upsert', record);
