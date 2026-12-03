@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EduKids – Giao Bài Tập Online Tiểu Học & Đồng Bộ Google Sheet</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Plus Jakarta Sans (GV) + Baloo 2 & Nunito (HS) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;700;800&family=Nunito:wght@600;700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+  <!-- Icons, Charts, Excel, PDF/Word, QR & Link Compression -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/lz-string/1.5.0/lz-string.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+
+  <style>
+    body {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      background-color: #f1f5ff;
+      color: #1e1b4b;
+      overflow-x: hidden;
+    }
+    .font-kid { font-family: 'Nunito', sans-serif; }
+    .font-kid-display { font-family: 'Baloo 2', 'Nunito', sans-serif; }
+    .fade-in { animation: fadeIn 0.22s ease-out forwards; }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .fade-in { animation: none; }
+      * { transition-duration: 0.01ms !important; }
+    }
+    button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+      outline: 3px solid rgba(79, 70, 229, 0.45);
+      outline-offset: 2px;
+    }
+    ::-webkit-scrollbar { width: 7px; height: 7px; }
+    ::-webkit-scrollbar-track { background: #f1f5f9; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 99px; }
+    ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+    @media print {
+      .no-print { display: none !important; }
+      body { background: #ffffff !important; }
+      main { margin: 0 !important; padding: 0 !important; max-width: 100% !important; }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Toast Thông báo -->
+  <div id="toast-container" class="fixed top-4 right-4 z-[100] flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0 no-print"></div>
+
+  <!-- Màn hình Loading -->
+  <div id="global-loader" class="hidden fixed inset-0 z-[90] bg-white/90 backdrop-blur-sm flex flex-col items-center justify-center p-6 text-center no-print">
+    <div class="w-14 h-14 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin mb-4"></div>
+    <p id="global-loader-text" class="text-slate-700 font-bold text-base max-w-md">Đang xử lý...</p>
+    <div id="global-loader-progress-wrap" class="hidden w-full max-w-sm mt-4">
+      <div class="w-full h-3 bg-indigo-100 rounded-full overflow-hidden border border-indigo-200">
+        <div id="global-loader-progress-bar" class="h-full bg-gradient-to-r from-indigo-600 to-emerald-500 transition-all duration-300" style="width: 0%"></div>
+      </div>
+      <p id="global-loader-percent" class="text-xs font-extrabold text-indigo-700 mt-1.5">0%</p>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- 1. MÀN HÌNH ĐĂNG NHẬP GIÁO VIÊN / VÀO CỔNG HỌC SINH                    -->
+  <!-- ===================================================================== -->
+  <div id="view-auth" class="hidden min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-indigo-50 via-sky-50 to-amber-50">
+    <div class="max-w-md w-full bg-white rounded-[2rem] shadow-xl border-2 border-indigo-100 p-6 sm:p-8 fade-in">
+      <div class="text-center mb-6">
+        <div class="w-16 h-16 mx-auto rounded-2xl bg-gradient-to-br from-indigo-600 to-sky-500 text-white flex items-center justify-center shadow-lg mb-3">
+          <i data-lucide="graduation-cap" class="w-8 h-8"></i>
+        </div>
+        <h1 class="text-2xl font-extrabold text-indigo-950">EduKids Tiểu Học</h1>
+        <p class="text-xs sm:text-sm font-semibold text-indigo-600 mt-1">Giao bài tập Online • Theo dõi tiến độ • Google Sheet DB</p>
+      </div>
+
+      <button type="button" onclick="app.quickDemoLogin()" class="w-full py-3.5 px-4 mb-5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-white font-extrabold text-sm shadow-md flex items-center justify-center gap-2 transition cursor-pointer">
+        <i data-lucide="zap" class="w-4 h-4"></i>
+        <span>Dùng thử ngay (Tài khoản Giáo viên mẫu)</span>
+      </button>
+
+      <div class="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-2xl mb-5">
+        <button type="button" id="auth-tab-login" onclick="app.switchAuthMode('login')" class="py-2 rounded-xl text-sm font-bold bg-white text-indigo-600 shadow-sm transition cursor-pointer">Đăng nhập GV</button>
+        <button type="button" id="auth-tab-register" onclick="app.switchAuthMode('register')" class="py-2 rounded-xl text-sm font-bold text-slate-600 hover:text-slate-800 transition cursor-pointer">Đăng ký mới</button>
+      </div>
+
+      <form id="form-login" onsubmit="app.handleLogin(event)" class="space-y-4">
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">Email giáo viên</label>
+          <input id="login-email" type="email" required placeholder="giaovien@truong.edu.vn" class="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-indigo-500">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">Mật khẩu</label>
+          <input id="login-password" type="password" required placeholder="••••••••" class="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-indigo-500">
+        </div>
+        <button type="submit" class="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-sm shadow transition cursor-pointer">Đăng nhập</button>
+      </form>
+
+      <form id="form-register" onsubmit="app.handleRegister(event)" class="hidden space-y-4">
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">Họ và tên giáo viên</label>
+          <input id="reg-name" type="text" required placeholder="Cô Nguyễn Thị Lan" class="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-indigo-500">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">Email</label>
+          <input id="reg-email" type="email" required placeholder="giaovien@truong.edu.vn" class="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-indigo-500">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">Mật khẩu (tối thiểu 6 ký tự)</label>
+          <input id="reg-password" type="password" required minlength="6" placeholder="••••••••" class="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-indigo-500">
+        </div>
+        <button type="submit" class="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-sm shadow transition cursor-pointer">Tạo tài khoản giáo viên</button>
+      </form>
+
+      <div class="mt-6 pt-5 border-t border-slate-100 text-center">
+        <button type="button" onclick="StudentView.openPortal()" class="w-full py-2.5 px-4 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 transition cursor-pointer">
+          <i data-lucide="backpack" class="w-4 h-4"></i> Học sinh vào làm bài tập (Không cần đăng nhập) →
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- 2. KHÔNG GIAN LÀM VIỆC GIÁO VIÊN                                      -->
+  <!-- ===================================================================== -->
+  <div id="view-teacher-shell" class="hidden min-h-screen flex flex-col lg:flex-row">
+    <!-- Header Mobile -->
+    <header class="lg:hidden bg-white border-b border-indigo-100 px-4 h-14 flex items-center justify-between sticky top-0 z-40 no-print">
+      <div class="flex items-center gap-2.5">
+        <button onclick="app.toggleMobileSidebar()" aria-label="Mở menu" class="p-2 rounded-xl bg-indigo-50 text-indigo-600 cursor-pointer">
+          <i data-lucide="menu" class="w-5 h-5"></i>
+        </button>
+        <span class="font-extrabold text-indigo-900 text-base">EduKids Tiểu Học</span>
+      </div>
+      <span id="mobile-teacher-name" class="text-xs font-bold text-slate-600 truncate max-w-[140px]">Giáo viên</span>
+    </header>
+
+    <div id="sidebar-overlay" onclick="app.toggleMobileSidebar()" class="hidden fixed inset-0 bg-slate-900/40 z-40 lg:hidden no-print"></div>
+
+    <!-- Sidebar 7 mục gọn gàng -->
+    <aside id="teacher-sidebar" class="fixed lg:sticky top-0 left-0 z-50 h-screen w-64 bg-white border-r border-indigo-100 flex flex-col transform -translate-x-full lg:translate-x-0 transition-transform duration-200 shadow-sm no-print">
+      <div class="p-4 border-b border-indigo-50 flex items-center gap-3">
+        <div class="w-10 h-10 rounded-2xl bg-gradient-to-br from-indigo-600 to-sky-500 text-white flex items-center justify-center shadow shrink-0">
+          <i data-lucide="graduation-cap" class="w-5 h-5"></i>
+        </div>
+        <div class="min-w-0">
+          <h1 class="font-extrabold text-slate-800 text-sm leading-tight truncate">EduKids Tiểu Học</h1>
+          <p class="text-[11px] font-semibold text-indigo-600 truncate">Quản lý Bài tập Online</p>
+        </div>
+      </div>
+
+      <nav id="sidebar-nav" class="flex-1 overflow-y-auto p-3 space-y-1"></nav>
+
+      <div class="p-3 border-t border-indigo-50 bg-indigo-50/40 space-y-2.5">
+        <button onclick="StudentView.openPortal()" class="w-full py-2 px-3 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 font-extrabold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer">
+          <i data-lucide="backpack" class="w-3.5 h-3.5"></i> Mở Cổng Học Sinh
+        </button>
+        <div class="flex items-center gap-2.5 px-2 py-1">
+          <div class="w-8 h-8 rounded-full bg-indigo-600 text-white font-bold text-xs flex items-center justify-center shrink-0" id="sidebar-avatar">GV</div>
+          <div class="min-w-0 flex-1">
+            <p id="sidebar-teacher-name" class="text-xs font-bold text-slate-800 truncate">Giáo viên</p>
+            <p id="sidebar-teacher-email" class="text-[11px] text-slate-500 truncate">email@example.com</p>
+          </div>
+        </div>
+        <button onclick="app.handleLogout()" class="w-full py-2 px-3 rounded-xl bg-white hover:bg-rose-50 text-rose-600 border border-slate-200 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer">
+          <i data-lucide="log-out" class="w-3.5 h-3.5"></i> Đăng xuất
+        </button>
+      </div>
+    </aside>
+
+    <!-- Cột nội dung chính + Thanh trạng thái đồng bộ -->
+    <div class="flex-1 min-w-0 flex flex-col">
+      <div class="bg-white/80 backdrop-blur border-b border-indigo-100/70 px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-3 sticky top-0 z-30 no-print">
+        <div class="flex items-center gap-2 text-xs font-semibold text-slate-500">
+          <span class="hidden sm:inline">CSDL: IndexedDB + Google Sheet Auto-Sync</span>
+        </div>
+        <div class="flex items-center gap-2.5">
+          <button id="sync-status-pill" onclick="app.navigate('sync')" class="px-3 py-1.5 rounded-full text-xs font-bold bg-slate-100 text-slate-600 flex items-center gap-1.5 cursor-pointer">
+            <span class="w-2 h-2 rounded-full bg-slate-400"></span> Lưu cục bộ
+          </button>
+          <button onclick="app.manualPushAllToSheet()" title="Đồng bộ ngay với Google Sheet" class="p-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-600 cursor-pointer">
+            <i data-lucide="refresh-cw" class="w-4 h-4"></i>
+          </button>
+        </div>
+      </div>
+
+      <main id="teacher-content" class="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto w-full"></main>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- 3. GIAO DIỆN HỌC SINH TIỂU HỌC                                       -->
+  <!-- ===================================================================== -->
+  <div id="view-student-shell" class="hidden min-h-screen bg-gradient-to-b from-indigo-50 via-sky-50 to-amber-50 font-kid flex flex-col">
+    <header class="bg-white/95 backdrop-blur border-b-2 border-indigo-100 sticky top-0 z-30">
+      <div class="max-w-4xl mx-auto px-4 h-16 flex items-center justify-between">
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 text-white flex items-center justify-center shadow">
+            <i data-lucide="sparkles" class="w-5 h-5"></i>
+          </div>
+          <div>
+            <p class="font-black text-indigo-950 text-base sm:text-lg font-kid-display leading-tight">EduKids – Góc Học Tập</p>
+            <p class="text-xs font-bold text-indigo-600">Làm bài vui vẻ • Tự động chấm điểm</p>
+          </div>
+        </div>
+        <button id="student-back-teacher-btn" onclick="app.exitStudentMode()" class="hidden px-3.5 py-2 rounded-xl bg-indigo-50 text-indigo-700 font-extrabold text-xs border border-indigo-200 hover:bg-indigo-100 cursor-pointer">
+          ← Về trang Giáo viên
+        </button>
+      </div>
+    </header>
+    <main id="student-content" class="flex-1 max-w-4xl w-full mx-auto px-4 py-6 sm:py-8"></main>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL DÙNG CHUNG                                                      -->
+  <!-- ===================================================================== -->
+  <div id="app-modal" class="hidden fixed inset-0 z-[95] bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4 no-print">
+    <div class="bg-white rounded-3xl max-w-2xl w-full max-h-[90vh] flex flex-col shadow-2xl fade-in overflow-hidden">
+      <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+        <h3 id="modal-title" class="text-lg font-extrabold text-slate-800">Thông báo</h3>
+        <button onclick="app.closeModal()" aria-label="Đóng" class="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <div id="modal-body" class="p-6 overflow-y-auto flex-1 text-sm"></div>
+      <div id="modal-footer" class="px-6 py-4 border-t border-slate-100 bg-slate-50 flex justify-end gap-2.5"></div>
+    </div>
+  </div>
+
+  <script>
+    if (window.pdfjsLib) {
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    }
+  </script>
+  <script src="./db-sync.js"></script>
+  <script src="./excel-tools.js"></script>
+  <script src="./teacher-views.js"></script>
+  <script src="./student-view.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
